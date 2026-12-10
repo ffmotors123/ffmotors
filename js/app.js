@@ -1062,7 +1062,7 @@ function formatPrice(price, currency = '') {
     ? price
     : Number(String(price).replace(/[^\d.-]/g, ''));
 
-  if (!Number.isFinite(numericValue)) {
+  if (!Number.isFinite(numericValue) || numericValue <= 0) {
     return 'Precio a consultar';
   }
 

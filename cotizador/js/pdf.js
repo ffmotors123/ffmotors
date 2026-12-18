@@ -146,7 +146,7 @@
     doc.text(doc.splitTextToSize(
       'Valores estimados a partir de precios de referencia del mercado automotor a la fecha de emisión. No constituyen una oferta ' +
       'de compra ni una tasación oficial; el valor final depende del estado del vehículo, documentación y verificación técnica. ' +
-      'Fuente de precios de referencia: ArgAutos (argautos.com).', W - 2 * M), M, fy + 4.5);
+      'Fuente de precios de referencia: Guía Oficial de Precios ACARA (acara.org.ar), ajustada al mercado de Córdoba.', W - 2 * M), M, fy + 4.5);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(...C.text);
@@ -249,6 +249,7 @@
         'Precio sugerido: unidad en perfecto estado de conservación.',
       `Tipo de cambio: dólar blue ${clean(fmtArs.format(q.usdRate))}.`,
     ];
+    if (q.guide.note) notes.push(clean(q.guide.note));
     notes.forEach((n) => {
       const lines = doc.splitTextToSize(n, W - 2 * M);
       doc.text(lines, M, y);

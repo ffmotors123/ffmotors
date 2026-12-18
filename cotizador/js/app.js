@@ -1,26 +1,29 @@
 (function () {
   const cfg = window.COTIZADOR_CONFIG;
-  const API = window.ArgAutos;
+  const cal = cfg.calibracion;
+  const API = window.Acara;
   const CURRENT_YEAR = new Date().getFullYear();
-  const OLDEST_YEAR = 1995;
-  const SETTINGS_KEY = 'cotizador:settings';
+  // Clave nueva al pasar a ACARA: los ajustes guardados con la guía anterior no aplican a esta base.
+  const SETTINGS_KEY = 'cotizador:settings:acara';
+  const SETTING_KEYS = ['ajusteMercado', 'ajusteDolares', 'ajusteMotos', 'primaEstado', 'rango'];
 
   const TYPES = [
     { value: 'auto', label: 'Auto, camioneta o utilitario' },
     { value: 'moto', label: 'Moto' },
   ];
 
-  // Las motos traen los años junto con el precio de la versión, por eso el orden cambia.
+  // Autos: cada año tiene sus versiones, por eso el año va primero.
+  // Motos: ACARA lista las versiones por marca y solo publica el 0 km; el año se elige después.
   const FLOWS = {
     auto: ['type', 'brand', 'model', 'year', 'version', 'km'],
-    moto: ['type', 'brand', 'model', 'version', 'year', 'km'],
+    moto: ['type', 'brand', 'version', 'year', 'km'],
   };
   const TITLES = {
     type: '¿Qué tipo de vehículo?', brand: 'Marca', model: 'Modelo',
     year: 'Año', version: 'Versión', km: 'Kilometraje',
   };
 
-  const state = { sel: {}, usdRate: null, lastQuote: null, motoPrices: null, renderId: 0 };
+  const state = { sel: {}, usdRate: null, lastQuote: null, table: null, renderId: 0 };
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -35,6 +38,8 @@
   const fmtNum = new Intl.NumberFormat('es-AR');
   const roundTo = (v, step) => Math.round(v / step) * step;
   const yearLabel = (y) => (y === 0 ? '0 km' : String(y));
+  const fmtMoney = (v, currency) => (currency === 'USD' ? fmtUsd : fmtArs).format(v);
+  const fmtPct = (v) => `${v >= 0 ? '+' : '−'}${fmtNum.format(Math.abs(v))}%`;
 
   // ---------- Ajustes ----------
   function loadSettings() {
@@ -45,14 +50,18 @@
 
   function initSettings() {
     const s = loadSettings();
-    ['ajusteMercado', 'primaEstado', 'rango'].forEach((k) => {
+    SETTING_KEYS.forEach((k) => {
       const input = $(`set-${k}`);
+      if (!input) return;
       input.value = s[k];
       input.addEventListener('change', () => {
         const next = { ...loadSettings(), [k]: Number(input.value) || 0 };
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* sin almacenamiento */ }
       });
     });
+    const brands = Object.entries(cal.ajustesMarca).map(([b, v]) => `${b} ${fmtPct(v)}`).join(', ');
+    $('calNote').textContent = `Calibrado el ${cal.fecha} con avisos de usados en Córdoba. ` +
+      `Ajuste propio por marca (se suma al general): ${brands}.`;
   }
 
   // ---------- Dólar ----------
@@ -67,38 +76,82 @@
     }
   }
 
+  // ---------- Precio guía ----------
+  // Año usado más nuevo que publica la tabla (ACARA lista el año en curso como 0 km).
+  const newestUsedYear = (table) => Math.max(0, ...table.flatMap((r) => Object.keys(r.prices).map(Number)));
+
+  /**
+   * Precio guía de una versión para un año: { value, currency, zero?, prev?, estimated: false|'auto'|'moto', factor? } o null.
+   * - Si ACARA publica el año, se usa tal cual.
+   * - Auto del año siguiente al último usado publicado (en la práctica, el año en curso): punto medio entre el 0 km
+   *   y el año anterior de la misma versión.
+   * - Moto usada: ACARA solo publica el 0 km; se aplica la curva de depreciación medida en Córdoba.
+   */
+  function guideFor(row, year, type, table) {
+    if (row.prices[year]) return { value: row.prices[year], currency: row.currency, estimated: false };
+    const zero = row.prices[0];
+    if (!zero || year === 0 || year > CURRENT_YEAR) return null;
+
+    if (type === 'moto') {
+      const factor = cal.curvaMotos[CURRENT_YEAR - year];
+      return factor ? { value: zero * factor, currency: row.currency, zero, factor, estimated: 'moto' } : null;
+    }
+    const newest = newestUsedYear(table);
+    if (year !== newest + 1) return null;
+    const prev = row.prices[newest] || null;
+    const factor = prev ? (1 + prev / zero) / 2 : cal.autoDelAnio;
+    return { value: zero * factor, currency: row.currency, zero, prev, factor, estimated: 'auto' };
+  }
+
+  function autoYears(table) {
+    const years = new Set(table.flatMap((r) => Object.keys(r.prices).map(Number)));
+    const next = newestUsedYear(table) + 1;
+    if (next <= CURRENT_YEAR && table.some((r) => r.prices[0])) years.add(next);
+    return [...years];
+  }
+
+  function motoYears(row) {
+    const years = new Set(Object.keys(row.prices).map(Number));
+    if (row.prices[0]) cal.curvaMotos.forEach((_, age) => years.add(CURRENT_YEAR - age));
+    return [...years];
+  }
+
+  const sortYears = (years) => years
+    .sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : b - a))
+    .map((y) => ({ value: y, label: yearLabel(y) }));
+
+  function versionOptions(rows) {
+    const count = {};
+    rows.forEach((r) => { count[r.name] = (count[r.name] || 0) + 1; });
+    return rows.map((r) => ({ value: r.name + '|' + r.group, label: count[r.name] > 1 ? `${r.name} · ${r.group}` : r.name, row: r }));
+  }
+
   // ---------- Pasos ----------
   const flow = () => FLOWS[state.sel.type ? state.sel.type.value : 'auto'];
   const currentStep = () => flow().find((k) => !state.sel[k]);
 
   async function optionsFor(step) {
     const { sel } = state;
-    const isMoto = sel.type && sel.type.value === 'moto';
+    const type = sel.type ? sel.type.value : 'auto';
     const toOpts = (items) => items.map((i) => ({ value: i.id, label: i.name }));
 
     switch (step) {
       case 'type':
         return TYPES;
       case 'brand':
-        return toOpts(await (isMoto ? API.motoBrands() : API.carBrands()));
+        return toOpts(await API.brands(type));
       case 'model':
-        return toOpts(await (isMoto ? API.motoModels(sel.brand.value) : API.carModels(sel.brand.value)));
+        return toOpts(await API.models('auto', sel.brand.value));
+      case 'year':
+        if (type === 'moto') return sortYears(motoYears(sel.version.row));
+        state.table = await API.versions('auto', sel.brand.value, sel.model.value);
+        return sortYears(autoYears(state.table));
       case 'version':
-        return toOpts(await (isMoto
-          ? API.motoVersions(sel.model.value)
-          : API.carVersions(sel.model.value, sel.year.value)));
-      case 'year': {
-        if (isMoto) {
-          state.motoPrices = await API.motoPrices(sel.version.value);
-          return state.motoPrices
-            .map((p) => p.year)
-            .sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : b - a))
-            .map((y) => ({ value: y, label: yearLabel(y) }));
+        if (type === 'moto') {
+          state.table = await API.versions('moto', sel.brand.value);
+          return versionOptions(state.table);
         }
-        const years = [0];
-        for (let y = CURRENT_YEAR; y >= OLDEST_YEAR; y--) years.push(y);
-        return years.map((y) => ({ value: y, label: yearLabel(y) }));
-      }
+        return versionOptions(state.table.filter((r) => guideFor(r, sel.year.value, 'auto', state.table)));
       default:
         return [];
     }
@@ -141,7 +194,7 @@
     setStatus('');
 
     if (!opts.length) {
-      setStatus(step === 'version'
+      setStatus(step === 'version' && state.sel.year
         ? `No hay versiones de este modelo con precio para ${yearLabel(state.sel.year.value)}. Probá otro año.`
         : 'Sin opciones disponibles.', true);
       return;
@@ -208,6 +261,57 @@
   }
 
   // ---------- Cotización ----------
+  // Ajuste de mercado Córdoba que corresponde a la versión (ver calibración en config.js).
+  function marketAdjustment(type, currency, brand, s) {
+    if (type === 'moto') return { pct: s.ajusteMotos, text: fmtPct(s.ajusteMotos) };
+    if (currency === 'USD') return { pct: s.ajusteDolares, text: `${fmtPct(s.ajusteDolares)} (versión que ACARA publica en dólares)` };
+    const key = Object.keys(cal.ajustesMarca).find((b) => b.toLowerCase() === brand.toLowerCase());
+    const extra = key ? cal.ajustesMarca[key] : 0;
+    return {
+      pct: s.ajusteMercado + extra,
+      text: extra ? `${fmtPct(s.ajusteMercado + extra)} (${fmtPct(s.ajusteMercado)} general, ${fmtPct(extra)} ${key})` : fmtPct(s.ajusteMercado),
+    };
+  }
+
+  function guideNote(g, year) {
+    if (g.estimated === 'moto') {
+      return `ACARA publica solo el precio 0 km de las motos (${fmtMoney(g.zero, g.currency)}). ` +
+        `El valor de una ${year} se estima en ${Math.round(g.factor * 100)}% del 0 km, según la depreciación medida en avisos de Córdoba.`;
+    }
+    if (g.estimated === 'auto') {
+      return `ACARA todavía lista el ${year} como 0 km (${fmtMoney(g.zero, g.currency)}). ` +
+        (g.prev
+          ? `El ${year} usado se estima a mitad de camino entre el 0 km y el ${year - 1} ajustado al mercado.`
+          : `El ${year} usado se estima en ${Math.round(cal.autoDelAnio * 100)}% del 0 km.`);
+    }
+    return '';
+  }
+
+  /**
+   * Valor guía ajustado al mercado de Córdoba, en la moneda de ACARA.
+   * - El 0 km es precio de lista: no se ajusta.
+   * - Auto del año en curso: punto medio entre el 0 km y el año anterior ya ajustado.
+   * - Ningún usado supera el precio 0 km de su misma versión.
+   */
+  function marketValue(row, g, year, type, brand, settings) {
+    if (year === 0) return { value: g.value, text: 'no se aplica al 0 km (precio de lista)' };
+    const adj = marketAdjustment(type, g.currency, brand, settings);
+    let value;
+    let text = adj.text;
+    if (g.estimated === 'auto') {
+      value = g.prev ? (g.zero + g.prev * (1 + adj.pct / 100)) / 2 : g.zero * cal.autoDelAnio;
+      text = g.prev ? `${adj.text} sobre el ${year - 1}` : 'no se aplica (estimado desde el 0 km)';
+    } else {
+      value = g.value * (1 + adj.pct / 100);
+    }
+    const zero = row.prices[0];
+    if (zero && value > zero) {
+      value = zero;
+      text += '; limitado al precio 0 km de la versión';
+    }
+    return { value, text };
+  }
+
   async function quote(km) {
     const { sel } = state;
     const type = sel.type.value;
@@ -218,25 +322,31 @@
       return;
     }
 
-    let guide;
-    if (type === 'moto') {
-      const row = state.motoPrices.find((p) => p.year === year);
-      guide = { usd: row.ars / usdRate, ars: row.ars, acaraUsd: null, source: 'Guía de precios de motos' };
-    } else {
-      const val = await API.carValuation(sel.version.value, year);
-      if (!val) throw new Error('ArgAutos no tiene precio para esa versión y año.');
-      guide = { usd: val.usd, acaraUsd: val.acaraUsd, source: 'CCA' };
-    }
+    const row = sel.version.row;
+    const g = guideFor(row, year, type, state.table);
+    if (!g) throw new Error('La guía de ACARA no tiene precio para esa versión y año.');
 
     const settings = loadSettings();
-    const estimate = window.Pricing.estimate(guide.usd, { km, year, type, usdRate, currentYear: CURRENT_YEAR, settings });
+    const market = marketValue(row, g, year, type, sel.brand.label, settings);
+    const adjustPct = (market.value / g.value - 1) * 100;
+    const guideUsd = g.currency === 'USD' ? g.value : g.value / usdRate;
+    const guide = { ...g, usd: guideUsd, adjust: { pct: adjustPct, text: market.text }, note: guideNote(g, year) };
+    const zero = row.prices[0];
+    const capUsd = year !== 0 && zero ? (row.currency === 'USD' ? zero : zero / usdRate) : null;
+    const estimate = window.Pricing.estimate(guideUsd, {
+      km, year, type, usdRate, currentYear: CURRENT_YEAR, adjustPct, capUsd, settings,
+    });
+
+    // En motos, ACARA agrupa por categoría: el "modelo" es la versión y la categoría va como detalle.
+    const model = type === 'moto' ? row.name : sel.model.label;
+    const version = type === 'moto' ? row.group : row.name;
 
     state.lastQuote = {
       type,
       typeLabel: type === 'moto' ? 'Moto' : 'Auto / Camioneta / Utilitario',
       brand: sel.brand.label,
-      model: sel.model.label,
-      version: sel.version.label,
+      model,
+      version,
       year,
       yearLabel: yearLabel(year),
       km,
@@ -244,7 +354,7 @@
       guide,
       settings,
       estimate,
-      specs: window.Specs.fromVersionName(sel.version.label, type),
+      specs: window.Specs.fromVersionName(row.name, type),
       date: new Date(),
       safety: null,
       photos: [],
@@ -348,16 +458,19 @@
     $('resRangeArs').textContent = `${fmtArs.format(roundTo(ars.low, 100000))} – ${fmtArs.format(roundTo(ars.high, 100000))}`;
     $('resRangeUsd').textContent = `${fmtUsd.format(roundTo(usd.low, 100))} – ${fmtUsd.format(roundTo(usd.high, 100))}`;
 
-    const acara = q.guide.acaraUsd ? ` · ACARA: ${fmtUsd.format(q.guide.acaraUsd)}` : '';
-    const guideText = q.type === 'moto'
-      ? `Valor guía: ${fmtArs.format(q.guide.ars)}`
-      : `Valor guía CCA: ${fmtUsd.format(q.guide.usd)}${acara}`;
-    $('resMeta').textContent =
-      `${guideText}. Ajuste de mercado: ${q.settings.ajusteMercado >= 0 ? '+' : ''}${q.settings.ajusteMercado}%. ` +
-      `Km de referencia para el año: ${fmtNum.format(q.estimate.referenceKm)}. Dólar blue ${fmtArs.format(q.usdRate)}. ` +
-      'Fuente: ArgAutos.';
+    const noteEl = $('resNote');
+    noteEl.textContent = q.guide.note;
+    noteEl.hidden = !q.guide.note;
 
-    const rows = [['Denominación', q.version], ...q.specs];
+    const guideText = q.guide.estimated
+      ? `Valor guía estimado: ${fmtMoney(roundTo(q.guide.value, q.guide.currency === 'USD' ? 100 : 1000), q.guide.currency)}`
+      : `Valor guía ACARA: ${fmtMoney(q.guide.value, q.guide.currency)}`;
+    $('resMeta').textContent =
+      `${guideText}. Ajuste de mercado Córdoba: ${q.guide.adjust.text}. ` +
+      `Km de referencia para el año: ${fmtNum.format(q.estimate.referenceKm)}. Dólar blue ${fmtArs.format(q.usdRate)}. ` +
+      'Fuente: Guía Oficial de Precios ACARA.';
+
+    const rows = [[q.type === 'moto' ? 'Categoría' : 'Denominación', q.version], ...q.specs];
     $('resSpecs').innerHTML = rows
       .map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`)
       .join('');
@@ -368,6 +481,13 @@
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // Limpia la caché de la guía anterior (ArgAutos), que ya no se usa.
+  function dropOldCache() {
+    try {
+      Object.keys(localStorage).filter((k) => k.startsWith('argautos:')).forEach((k) => localStorage.removeItem(k));
+    } catch { /* sin almacenamiento */ }
   }
 
   // ---------- Eventos ----------
@@ -386,10 +506,10 @@
     e.preventDefault();
     const km = Number(els.kmInput.value.replace(/\D/g, '') || 0);
     els.quoteBtn.disabled = true;
-    setStatus('Consultando precio...');
+    setStatus('Calculando...');
     try {
       await quote(km);
-      setStatus('');
+      if (state.usdRate) setStatus('');
     } catch (err) {
       setStatus(err.message, true);
     } finally {
@@ -415,6 +535,7 @@
     }
   });
 
+  dropOldCache();
   initSettings();
   loadDolar();
   render();

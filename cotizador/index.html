@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/cotizador.css">
+  <link rel="stylesheet" href="css/cotizador.css?v=20261218">
 </head>
 <body>
 
@@ -24,10 +24,6 @@
   </header>
 
   <main class="cz-shell">
-    <div class="cz-notice" id="keyNotice" hidden>
-      Usando ArgAutos sin API key: máximo 3 consultas por minuto. Si se supera, el cotizador espera y reintenta solo.
-    </div>
-
     <section class="cz-card">
       <div class="cz-card-head">
         <div>
@@ -76,6 +72,7 @@
           </article>
         </div>
 
+        <p class="cz-notice cz-small" id="resNote" hidden></p>
         <p class="cz-muted cz-small" id="resMeta"></p>
 
         <h3 class="cz-subtitle">Ficha técnica</h3>
@@ -96,10 +93,19 @@
 
     <details class="cz-card cz-settings">
       <summary>Ajustes del cálculo</summary>
+      <p class="cz-muted cz-small" id="calNote"></p>
       <div class="cz-settings-grid">
-        <label>Ajuste de mercado Córdoba (%)
+        <label>Ajuste de mercado autos (%)
           <input id="set-ajusteMercado" type="number" step="0.5">
-          <small>Se suma al valor guía. Calibralo comparando con tus ventas reales.</small>
+          <small>Se suma a la guía ACARA en las versiones que ACARA publica en pesos. Calibralo con tus ventas reales.</small>
+        </label>
+        <label>Ajuste autos en dólares (%)
+          <input id="set-ajusteDolares" type="number" step="0.5">
+          <small>Para las versiones que ACARA publica en dólares (sobre todo importados), que la guía pone por encima del mercado.</small>
+        </label>
+        <label>Ajuste de mercado motos (%)
+          <input id="set-ajusteMotos" type="number" step="0.5">
+          <small>Se suma al valor de la moto usada, que se estima desde el precio 0 km.</small>
         </label>
         <label>Prima por perfecto estado (%)
           <input id="set-primaEstado" type="number" step="0.5">
@@ -114,13 +120,13 @@
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="js/config.js"></script>
-  <script src="js/argautos.js"></script>
-  <script src="js/specs.js"></script>
-  <script src="js/pricing.js"></script>
-  <script src="js/safety.js"></script>
-  <script src="js/photos.js"></script>
-  <script src="js/pdf.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/config.js?v=20261218"></script>
+  <script src="js/acara.js?v=20261218"></script>
+  <script src="js/specs.js?v=20261218"></script>
+  <script src="js/pricing.js?v=20261218"></script>
+  <script src="js/safety.js?v=20261218"></script>
+  <script src="js/photos.js?v=20261218"></script>
+  <script src="js/pdf.js?v=20261218"></script>
+  <script src="js/app.js?v=20261218"></script>
 </body>
 </html>

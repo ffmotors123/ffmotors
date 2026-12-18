@@ -1,5 +1,5 @@
 /*
- * Valor de mercado a partir del precio guía (CCA vía ArgAutos).
+ * Valor de mercado a partir del precio guía (Guía Oficial de Precios de ACARA).
  * Funciones puras: se reutilizan tal cual en el backend cuando el cotizador pase al servidor.
  */
 (function (root) {
@@ -17,7 +17,9 @@
 
   /**
    * @param guideUsd precio guía en USD para ese año-modelo
-   * @param opts { km, year, type: 'auto'|'moto', usdRate, currentYear, settings: { ajusteMercado, primaEstado, rango } }
+   * @param opts { km, year, type: 'auto'|'moto', usdRate, currentYear, adjustPct, settings: { primaEstado, rango } }
+   *   adjustPct: % de ajuste de mercado ya resuelto (general + marca, dólares o motos).
+   *   capUsd: tope en USD (precio 0 km de la versión) para unidades usadas; opcional.
    */
   function estimate(guideUsd, opts) {
     const s = opts.settings;
@@ -25,7 +27,8 @@
     const [minF, maxF] = CONFIG.kmFactorLimits;
     const kmFactor = Math.min(maxF, Math.max(minF, 1 - ((opts.km - refKm) / 10000) * CONFIG.kmAdjustPer10k));
 
-    const base = guideUsd * (1 + s.ajusteMercado / 100);
+    const adjustPct = opts.adjustPct !== undefined ? opts.adjustPct : s.ajusteMercado || 0;
+    const base = guideUsd * (1 + adjustPct / 100);
     const market = base * kmFactor;
     const usd = {
       guide: guideUsd,
@@ -34,6 +37,8 @@
       high: market * (1 + s.rango / 100),
       suggested: market * (1 + s.primaEstado / 100), // parte del valor por km, así nunca queda debajo del de mercado
     };
+    // Un usado no puede valer más que el 0 km de su misma versión.
+    if (opts.capUsd) ['market', 'high', 'suggested'].forEach((k) => { usd[k] = Math.min(usd[k], opts.capUsd); });
 
     return {
       usd,

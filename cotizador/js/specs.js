@@ -1,15 +1,15 @@
 /*
  * Ficha técnica derivada de la denominación de la versión (ej. "D/C 2.8 TDi 4x4 SRX 6AT").
- * ArgAutos no trae datos técnicos: solo se muestra lo que se puede leer con certeza del nombre.
+ * La guía de ACARA no trae datos técnicos: solo se muestra lo que se puede leer con certeza del nombre.
  */
 (function () {
   const DIESEL = /\b(DIESEL|TD|TDI|TDCI|HDI|BLUEHDI|CRDI|D-?4D|MULTIJET|JTD|DCI|TURBODIESEL)\b/i;
 
   function body(name) {
-    const doors = name.match(/\b([2-5])P\b/i);
+    const doors = name.match(/\b([2-5])\s?(P|Ptas?)\b/i);
     if (doors) return `${doors[1]} puertas`;
-    if (/\bD\/C\b/i.test(name)) return 'Pick-up doble cabina';
-    if (/\bC\/S\b/i.test(name)) return 'Pick-up cabina simple';
+    if (/\b(D\/C|C\/D|CD)\b/i.test(name)) return 'Pick-up doble cabina';
+    if (/\b(C\/S|CS)\b/i.test(name)) return 'Pick-up cabina simple';
     if (/\bC\/E\b/i.test(name)) return 'Pick-up cabina extendida';
     if (/\bC\/C\b/i.test(name)) return 'Cabina y chasis';
     if (/\bFURG(ON|ÓN)?\b/i.test(name)) return 'Furgón';
@@ -61,7 +61,8 @@
   }
 
   function motoDisplacement(name) {
-    const nums = (name.match(/\b\d{2,4}\b/g) || []).map(Number).filter((n) => n >= 49 && n <= 2500);
+    // Acepta números pegados a letras ("XR 150L", "XR300", "752s") pero no decimales ni fracciones de otros números.
+    const nums = [...name.matchAll(/(?:^|[^\d.,])(\d{2,4})(?![\d.,])/g)].map((m) => Number(m[1])).filter((n) => n >= 49 && n <= 2500);
     return nums.length ? `${nums[0]} cc` : null;
   }
 

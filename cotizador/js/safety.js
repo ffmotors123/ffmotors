@@ -4,7 +4,7 @@
  */
 (function () {
   const BRAND_ALIASES = { mb: 'mercedes benz', 'great wall motors': 'great wall', gwm: 'great wall' };
-  // Palabras de la denominación ArgAutos que no forman parte del nombre comercial del modelo.
+  // Palabras de la denominación de la guía que no forman parte del nombre comercial del modelo.
   const MODEL_NOISE = new Set(['pick', 'up', 'cover', 'cabina', 'doble', 'simple', 'nuevo', 'nueva', 'new', 'sedan', 'hatchback', 'furgon', 'chasis']);
 
   let dataPromise = null;
